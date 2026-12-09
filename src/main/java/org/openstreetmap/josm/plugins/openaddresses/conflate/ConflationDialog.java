@@ -4,7 +4,9 @@ import static org.openstreetmap.josm.tools.I18n.tr;
 import static org.openstreetmap.josm.tools.I18n.trn;
 
 import java.awt.BasicStroke;
+import java.awt.CardLayout;
 import java.awt.Color;
+import java.awt.GridBagLayout;
 import java.awt.Graphics2D;
 import java.awt.Point;
 import java.awt.RenderingHints;
@@ -15,12 +17,16 @@ import java.awt.geom.Path2D;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import javax.swing.AbstractAction;
 import javax.swing.Action;
+import javax.swing.JButton;
 import javax.swing.JOptionPane;
+import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTree;
 import javax.swing.tree.DefaultMutableTreeNode;
@@ -32,40 +38,53 @@ import org.openstreetmap.josm.actions.AutoScaleAction;
 import org.openstreetmap.josm.command.Command;
 import org.openstreetmap.josm.data.Bounds;
 import org.openstreetmap.josm.data.UndoRedoHandler;
+import org.openstreetmap.josm.data.osm.DataSet;
 import org.openstreetmap.josm.data.osm.Node;
 import org.openstreetmap.josm.data.osm.OsmPrimitive;
+import org.openstreetmap.josm.data.osm.Relation;
 import org.openstreetmap.josm.data.osm.Way;
 import org.openstreetmap.josm.gui.MainApplication;
 import org.openstreetmap.josm.gui.MapFrame;
 import org.openstreetmap.josm.gui.MapView;
 import org.openstreetmap.josm.gui.SideButton;
 import org.openstreetmap.josm.gui.dialogs.ToggleDialog;
+import org.openstreetmap.josm.gui.layer.Layer;
+import org.openstreetmap.josm.gui.layer.LayerManager.LayerAddEvent;
+import org.openstreetmap.josm.gui.layer.LayerManager.LayerChangeListener;
+import org.openstreetmap.josm.gui.layer.LayerManager.LayerOrderChangeEvent;
+import org.openstreetmap.josm.gui.layer.LayerManager.LayerRemoveEvent;
 import org.openstreetmap.josm.gui.layer.MapViewPaintable;
 import org.openstreetmap.josm.gui.layer.OsmDataLayer;
 import org.openstreetmap.josm.plugins.openaddresses.OpenAddressesLayer;
 import org.openstreetmap.josm.tools.ImageProvider;
 
 /**
- * Side panel listing the differences found between OpenAddresses roads and OSM.
+ * Side panel listing the differences found between OpenAddresses layers and OSM.
  */
-public class ConflationDialog extends ToggleDialog implements MapViewPaintable {
+public class ConflationDialog extends ToggleDialog implements MapViewPaintable, LayerChangeListener {
     private static final Color HIGHLIGHT = new Color(255, 0, 200, 150);
+    private static final String NOT_RUN = "not-run";
+    private static final String RESULTS = "results";
 
     private final transient MapView mapView;
     private final DefaultMutableTreeNode root = new DefaultMutableTreeNode();
     private final DefaultTreeModel model = new DefaultTreeModel(root);
     private final JTree tree = new JTree(model);
 
+    private final CardLayout cards = new CardLayout();
+    private final JPanel content = new JPanel(cards);
+
     private final List<Issue> issues = new ArrayList<>();
-    private transient OpenAddressesLayer oaLayer;
+    private final transient Set<OpenAddressesLayer> oaLayers = new HashSet<>();
     private transient OsmDataLayer osmLayer;
+    private boolean ran;
 
     private final Action zoom = action(tr("Zoom"), "dialogs/autoscale/selection",
-        tr("Zoom to the selected road and select it"), e -> zoomToSelected());
+        tr("Zoom to the selected entry and select it"), e -> zoomToSelected());
     private final Action copy = action(tr("Copy to OSM"), "copy",
-        tr("Copy the OpenAddresses road into the OSM layer as a new, unconnected way"), e -> copySelected());
+        tr("Copy the OpenAddresses features into the OSM layer as new, unconnected objects"), e -> copySelected());
     private final Action rename = action(tr("Apply name"), "dialogs/edit",
-        tr("Set the OSM name from the OpenAddresses name"), e -> renameSelected());
+        tr("Set the OSM road name or address street from OpenAddresses"), e -> renameSelected());
     private final Action dismiss = action(tr("Dismiss"), "dialogs/delete",
         tr("Remove the selected entry from this list"), e -> remove(selected()));
 
@@ -74,8 +93,8 @@ public class ConflationDialog extends ToggleDialog implements MapViewPaintable {
     }
 
     ConflationDialog(MapView mapView) {
-        super(tr("OpenAddresses roads"), "validator",
-            tr("Differences between OpenAddresses roads and OSM"), null, 220);
+        super(tr("OpenAddresses validation"), "validator",
+            tr("Differences between OpenAddresses roads, addresses and buildings and OSM"), null, 220);
         this.mapView = mapView;
 
         tree.setRootVisible(false);
@@ -91,11 +110,19 @@ public class ConflationDialog extends ToggleDialog implements MapViewPaintable {
             }
         });
 
-        createLayout(new JScrollPane(tree), false, Arrays.asList(
+        JButton run = new JButton(action(tr("Run validations"), "dialogs/validator",
+            tr("Compare the loaded OpenAddresses roads, addresses and buildings with OSM"), e -> CompareAction.runAll()));
+        JPanel notRun = new JPanel(new GridBagLayout());
+        notRun.add(run);
+        content.add(notRun, NOT_RUN);
+        content.add(new JScrollPane(tree), RESULTS);
+
+        createLayout(content, false, Arrays.asList(
             new SideButton(zoom), new SideButton(copy), new SideButton(rename), new SideButton(dismiss)));
 
         if (mapView != null) {
             mapView.addTemporaryLayer(this);
+            MainApplication.getLayerManager().addLayerChangeListener(this);
         }
         rebuild();
     }
@@ -116,13 +143,50 @@ public class ConflationDialog extends ToggleDialog implements MapViewPaintable {
         return action;
     }
 
-    public void setResult(RoadMatcher.Result result, OpenAddressesLayer oa, OsmDataLayer osm) {
-        this.oaLayer = oa;
-        this.osmLayer = osm;
+    public void setResult(Result result, List<OpenAddressesLayer> oa, OsmDataLayer osm) {
+        oaLayers.clear();
+        oaLayers.addAll(oa);
+        osmLayer = osm;
+        ran = true;
         issues.clear();
         issues.addAll(result.issues());
         rebuild();
-        setTitle(tr("OpenAddresses roads: {0} of {1} segments matched", result.matched(), result.compared()));
+        setTitle(tr("OpenAddresses validation: {0} of {1} matched", result.matched(), result.compared()));
+    }
+
+    private void reset() {
+        oaLayers.clear();
+        osmLayer = null;
+        ran = false;
+        issues.clear();
+        rebuild();
+        setTitle(tr("OpenAddresses validation"));
+    }
+
+    @Override
+    public void layerAdded(LayerAddEvent e) {
+        // results only change when a compared layer goes away
+    }
+
+    @Override
+    public void layerOrderChanged(LayerOrderChangeEvent e) {
+        // order does not affect the results
+    }
+
+    @Override
+    public void layerRemoving(LayerRemoveEvent e) {
+        Layer removed = e.getRemovedLayer();
+        if (removed == osmLayer) {
+            reset();
+        } else if (removed instanceof OpenAddressesLayer layer && oaLayers.remove(layer)) {
+            if (oaLayers.isEmpty()) {
+                reset();
+            } else {
+                DataSet data = layer.getDataSet();
+                issues.removeIf(issue -> issue.oa().stream().anyMatch(p -> p.getDataSet() == data));
+                rebuild();
+            }
+        }
     }
 
     static DefaultMutableTreeNode buildTree(DefaultMutableTreeNode root, List<Issue> issues) {
@@ -153,6 +217,7 @@ public class ConflationDialog extends ToggleDialog implements MapViewPaintable {
         }
         buildTree(root, issues);
         model.reload();
+        cards.show(content, ran ? RESULTS : NOT_RUN);
         for (int i = 0; i < root.getChildCount(); i++) {
             DefaultMutableTreeNode group = (DefaultMutableTreeNode) root.getChildAt(i);
             if (expanded.contains(prefix(group)) || root.getChildCount() == 1) {
@@ -176,9 +241,8 @@ public class ConflationDialog extends ToggleDialog implements MapViewPaintable {
     }
 
     private boolean layersAlive() {
-        return oaLayer != null && osmLayer != null
-            && MainApplication.getLayerManager().containsLayer(oaLayer)
-            && MainApplication.getLayerManager().containsLayer(osmLayer);
+        return osmLayer != null && MainApplication.getLayerManager().containsLayer(osmLayer)
+            && oaLayers.stream().allMatch(MainApplication.getLayerManager()::containsLayer);
     }
 
     private void selectionChanged() {
@@ -186,8 +250,8 @@ public class ConflationDialog extends ToggleDialog implements MapViewPaintable {
         boolean alive = issue != null && layersAlive();
         zoom.setEnabled(alive);
         dismiss.setEnabled(issue != null);
-        copy.setEnabled(alive && issue.osmWays().isEmpty());
-        rename.setEnabled(alive && (issue.type() == Issue.Type.NAME_MISSING || issue.type() == Issue.Type.NAME_DIFFERENT));
+        copy.setEnabled(alive && issue.osm().isEmpty());
+        rename.setEnabled(alive && issue.type().nameKey() != null);
         if (alive) {
             select(issue);
         }
@@ -197,11 +261,14 @@ public class ConflationDialog extends ToggleDialog implements MapViewPaintable {
     }
 
     private void select(Issue issue) {
-        List<Way> osm = issue.osmWays().stream().filter(Way::isUsable).toList();
+        List<OsmPrimitive> osm = issue.osm().stream().filter(OsmPrimitive::isUsable).toList();
         if (!osm.isEmpty()) {
             osmLayer.getDataSet().setSelected(osm);
         }
-        oaLayer.getDataSet().setSelected(issue.oaWays().stream().filter(Way::isUsable).toList());
+        List<OsmPrimitive> oa = issue.oa().stream().filter(OsmPrimitive::isUsable).toList();
+        if (!oa.isEmpty()) {
+            oa.get(0).getDataSet().setSelected(oa);
+        }
     }
 
     private void zoomToSelected() {
@@ -210,8 +277,8 @@ public class ConflationDialog extends ToggleDialog implements MapViewPaintable {
             return;
         }
         select(issue);
-        List<OsmPrimitive> targets = new ArrayList<>(issue.oaWays());
-        targets.addAll(issue.osmWays());
+        List<OsmPrimitive> targets = new ArrayList<>(issue.oa());
+        targets.addAll(issue.osm());
         targets.removeIf(p -> !p.isUsable());
         if (!targets.isEmpty()) {
             AutoScaleAction.zoomTo(targets);
@@ -236,10 +303,10 @@ public class ConflationDialog extends ToggleDialog implements MapViewPaintable {
         if (issue == null || !layersAlive()) {
             return;
         }
-        int count = issue.osmWays().size();
+        int count = issue.osm().size();
         Object answer = JOptionPane.showInputDialog(
             MainApplication.getMainFrame(),
-            trn("Name for {0} OSM way (OpenAddresses: {1}, OSM: {2})", "Name for {0} OSM ways (OpenAddresses: {1}, OSM: {2})",
+            trn("Name for {0} OSM object (OpenAddresses: {1}, OSM: {2})", "Name for {0} OSM objects (OpenAddresses: {1}, OSM: {2})",
                 count, count, issue.oaName(), issue.osmName().isEmpty() ? tr("none") : issue.osmName()),
             tr("Apply name"), JOptionPane.QUESTION_MESSAGE, null, null, RoadNames.suggest(issue.oaName()));
         if (answer == null || answer.toString().isBlank()) {
@@ -273,29 +340,41 @@ public class ConflationDialog extends ToggleDialog implements MapViewPaintable {
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setColor(HIGHLIGHT);
         g.setStroke(new BasicStroke(9, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        for (Way way : issue.oaWays()) {
-            if (!way.isUsable()) {
+        for (OsmPrimitive primitive : issue.oa()) {
+            if (!primitive.isUsable()) {
                 continue;
             }
-            Path2D path = new Path2D.Double();
-            boolean first = true;
-            for (Node node : way.getNodes()) {
+            if (primitive instanceof Node node) {
                 Point p = mv.getPoint(node);
-                if (first) {
-                    path.moveTo(p.x, p.y);
-                    first = false;
-                } else {
-                    path.lineTo(p.x, p.y);
-                }
+                g.fillOval(p.x - 8, p.y - 8, 16, 16);
+            } else if (primitive instanceof Way way) {
+                draw(g, mv, way);
+            } else if (primitive instanceof Relation relation) {
+                relation.getMemberPrimitives(Way.class).forEach(way -> draw(g, mv, way));
             }
-            g.draw(path);
         }
+    }
+
+    private static void draw(Graphics2D g, MapView mv, Way way) {
+        Path2D path = new Path2D.Double();
+        boolean first = true;
+        for (Node node : way.getNodes()) {
+            Point p = mv.getPoint(node);
+            if (first) {
+                path.moveTo(p.x, p.y);
+                first = false;
+            } else {
+                path.lineTo(p.x, p.y);
+            }
+        }
+        g.draw(path);
     }
 
     @Override
     public void destroy() {
         if (mapView != null) {
             mapView.removeTemporaryLayer(this);
+            MainApplication.getLayerManager().removeLayerChangeListener(this);
         }
         super.destroy();
     }

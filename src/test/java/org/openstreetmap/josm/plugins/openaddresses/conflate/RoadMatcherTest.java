@@ -45,7 +45,7 @@ class RoadMatcherTest {
         return way;
     }
 
-    private static Issue only(RoadMatcher.Result result, Issue.Type type) {
+    private static Issue only(Result result, Issue.Type type) {
         List<Issue> issues = result.issues().stream().filter(i -> i.type() == type).toList();
         assertEquals(1, issues.size(), type + " in " + result.issues());
         return issues.get(0);
@@ -84,15 +84,25 @@ class RoadMatcherTest {
         way(osm, "Far Road", "residential", 0, 2100, 300, 2100);
         way(oa, "FAR RD", "residential", 0, 2130, 300, 2130);
 
-        way(osm, "Footpath", "footway", 0, 2400, 300, 2400);
+        way(osm, "Creek Trail", "footway", 0, 2400, 300, 2400);
         way(oa, "CREEK TRL", "residential", 0, 2400, 300, 2400);
 
-        RoadMatcher.Result result = RoadMatcher.match(oa.getWays(), osm, null);
+        way(osm, "Old Mill Path", "path", 0, 2700, 300, 2700);
+        way(oa, "MILL RD", "residential", 0, 2701, 300, 2701);
+
+        way(osm, null, "footway", 0, 3000, 300, 3000).put("footway", "sidewalk");
+        way(oa, "WALK ST", "residential", 0, 3001, 300, 3001);
+
+        way(osm, null, "cycleway", 0, 3302, 300, 3302);
+        way(osm, "Pine Street", "residential", 0, 3304, 300, 3304);
+        way(oa, "PINE ST", "residential", 0, 3300, 300, 3300);
+
+        Result result = RoadMatcher.match(oa.getWays(), osm, null);
 
         List<Issue> missing = result.issues().stream().filter(i -> i.type() == Issue.Type.MISSING).toList();
-        assertEquals(List.of("ASPEN AVE", "CREEK TRL"), missing.stream().map(Issue::oaName).sorted().toList());
+        assertEquals(List.of("ASPEN AVE", "WALK ST"), missing.stream().map(Issue::oaName).sorted().toList());
         Issue aspen = missing.stream().filter(i -> i.oaName().equals("ASPEN AVE")).findFirst().orElseThrow();
-        assertEquals(2, aspen.oaWays().size());
+        assertEquals(2, aspen.oa().size());
         assertEquals(400, aspen.length(), 1);
 
         Issue partial = only(result, Issue.Type.PARTIAL);
@@ -101,9 +111,13 @@ class RoadMatcherTest {
 
         assertEquals("BARON LN", only(result, Issue.Type.NAME_MISSING).oaName());
 
-        Issue different = only(result, Issue.Type.NAME_DIFFERENT);
-        assertEquals("ARBOR LN", different.oaName());
-        assertEquals("Arpor Lane", different.osmName());
+        List<Issue> different = result.issues().stream().filter(i -> i.type() == Issue.Type.NAME_DIFFERENT).toList();
+        assertEquals(List.of("ARBOR LN", "MILL RD"), different.stream().map(Issue::oaName).sorted().toList());
+        Issue arbor = different.stream().filter(i -> i.oaName().equals("ARBOR LN")).findFirst().orElseThrow();
+        assertEquals("Arpor Lane", arbor.osmName());
+        Issue mill = different.stream().filter(i -> i.oaName().equals("MILL RD")).findFirst().orElseThrow();
+        assertEquals("Old Mill Path", mill.osmName());
+        assertEquals("OSM path", mill.note());
 
         List<Issue> geometry = result.issues().stream().filter(i -> i.type() == Issue.Type.GEOMETRY).toList();
         assertEquals(List.of("FAR RD", "WESTERN AVE"), geometry.stream().map(Issue::oaName).sorted().toList());
@@ -122,7 +136,7 @@ class RoadMatcherTest {
         way(oa, "OUTSIDE RD", null, 500, 500, 800, 500);
         way(oa, "CROSSING RD", null, 0, -50, 0, 400);
 
-        RoadMatcher.Result result = RoadMatcher.match(oa.getWays(), osm, null);
+        Result result = RoadMatcher.match(oa.getWays(), osm, null);
 
         assertEquals(2, result.compared());
         assertEquals(List.of("CROSSING RD", "INSIDE RD"),

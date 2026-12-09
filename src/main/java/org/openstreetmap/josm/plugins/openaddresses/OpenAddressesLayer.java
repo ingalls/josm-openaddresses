@@ -8,7 +8,7 @@ import javax.swing.Action;
 
 import org.openstreetmap.josm.data.osm.DataSet;
 import org.openstreetmap.josm.gui.layer.OsmDataLayer;
-import org.openstreetmap.josm.plugins.openaddresses.conflate.CompareRoadsAction;
+import org.openstreetmap.josm.plugins.openaddresses.conflate.CompareAction;
 
 /**
  * Upload-blocked reference layer holding one OpenAddresses source.
@@ -26,15 +26,15 @@ public class OpenAddressesLayer extends OsmDataLayer {
         return source;
     }
 
-    public boolean isRoads() {
-        return source.layer() == Layer.ROADS;
+    public boolean isComparable() {
+        return source.layer() != Layer.PARCELS;
     }
 
     @Override
     public Action[] getMenuEntries() {
         List<Action> entries = new ArrayList<>();
-        if (isRoads()) {
-            entries.add(new CompareRoadsAction(this));
+        if (isComparable()) {
+            entries.add(new CompareAction(this));
             entries.add(SeparatorLayerAction.INSTANCE);
         }
         entries.addAll(Arrays.asList(super.getMenuEntries()));

@@ -5,7 +5,7 @@ import org.openstreetmap.josm.gui.MainMenu;
 import org.openstreetmap.josm.gui.MapFrame;
 import org.openstreetmap.josm.plugins.Plugin;
 import org.openstreetmap.josm.plugins.PluginInformation;
-import org.openstreetmap.josm.plugins.openaddresses.conflate.CompareRoadsAction;
+import org.openstreetmap.josm.plugins.openaddresses.conflate.CompareAction;
 import org.openstreetmap.josm.plugins.openaddresses.conflate.ConflationDialog;
 
 public class OpenAddressesPlugin extends Plugin {
@@ -14,7 +14,7 @@ public class OpenAddressesPlugin extends Plugin {
     public OpenAddressesPlugin(PluginInformation info) {
         super(info);
         MainMenu.add(MainApplication.getMenu().dataMenu, new DownloadAction());
-        MainMenu.add(MainApplication.getMenu().dataMenu, new CompareRoadsAction());
+        MainMenu.add(MainApplication.getMenu().dataMenu, new CompareAction());
         if (MainApplication.getMap() != null) {
             mapFrameInitialized(null, MainApplication.getMap());
         }

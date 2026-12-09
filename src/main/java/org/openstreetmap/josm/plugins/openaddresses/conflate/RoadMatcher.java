@@ -22,6 +22,7 @@ import org.openstreetmap.josm.gui.progress.ProgressMonitor;
 /**
  * Compares OpenAddresses road segments with OSM highways by sampling points along each
  * OpenAddresses segment and looking for an OSM road alongside running the same direction.
+ * OSM paths and trails count when no drivable road is close enough.
  */
 public final class RoadMatcher {
     static final double NEAR = 15;
@@ -41,9 +42,9 @@ public final class RoadMatcher {
         "motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "service",
         "track", "road", "living_street", "busway",
         "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link");
-
-    public record Result(List<Issue> issues, int compared, int matched) {
-    }
+    private static final Set<String> PATHS = Set.of(
+        "footway", "path", "cycleway", "bridleway", "pedestrian", "steps");
+    private static final Set<String> ROADSIDE = Set.of("sidewalk", "crossing");
 
     private record Segment(Way way, double ax, double ay, double bx, double by, double bearing) {
     }
@@ -97,8 +98,14 @@ public final class RoadMatcher {
     }
 
     static boolean isRoad(Way way) {
-        return way.isUsable() && way.getNodesCount() > 1
-            && way.hasKey("highway") && DRIVABLE.contains(way.get("highway")) && !"yes".equals(way.get("area"));
+        return way.isUsable() && way.getNodesCount() > 1 && way.hasKey("highway")
+            && (DRIVABLE.contains(way.get("highway")) || isPath(way)) && !"yes".equals(way.get("area"));
+    }
+
+    static boolean isPath(Way way) {
+        String highway = way.get("highway");
+        return highway != null && PATHS.contains(highway)
+            && !way.hasTag("footway", ROADSIDE) && !way.hasTag("cycleway", ROADSIDE);
     }
 
     private double x(ILatLon ll) {
@@ -157,6 +164,7 @@ public final class RoadMatcher {
 
     private Hit nearest(double px, double py, double bearing, String oaName) {
         Hit near = null;
+        Hit nearPath = null;
         Hit far = null;
         for (Segment segment : grid.getOrDefault(cell(px, py), List.of())) {
             double distance = distance(px, py, segment);
@@ -165,7 +173,11 @@ public final class RoadMatcher {
             }
             double angle = angleBetween(bearing, segment.bearing);
             if (distance <= NEAR && angle <= NEAR_ANGLE) {
-                if (near == null || distance < near.distance) {
+                if (isPath(segment.way)) {
+                    if (nearPath == null || distance < nearPath.distance) {
+                        nearPath = new Hit(segment.way, distance);
+                    }
+                } else if (near == null || distance < near.distance) {
                     near = new Hit(segment.way, distance);
                 }
             } else if (near == null && angle <= FAR_ANGLE && !oaName.isEmpty()
@@ -174,7 +186,10 @@ public final class RoadMatcher {
                 far = new Hit(segment.way, distance);
             }
         }
-        return near != null ? near : far;
+        if (near != null) {
+            return near;
+        }
+        return nearPath != null ? nearPath : far;
     }
 
     private boolean inDownloadedArea(double lat, double lon) {
@@ -313,7 +328,7 @@ public final class RoadMatcher {
             Unmatched head = members.get(0);
             issues.add(new Issue(
                 head.coverage < MISSING_BELOW ? Issue.Type.MISSING : Issue.Type.PARTIAL,
-                members.stream().map(Unmatched::way).toList(), List.of(), head.name, length, coverage, ""));
+                List.copyOf(members.stream().map(Unmatched::way).toList()), List.of(), head.name, length, coverage, ""));
         }
         return issues;
     }
@@ -325,11 +340,11 @@ public final class RoadMatcher {
         Map<Way, Way> parent = new HashMap<>();
         Map<String, Way> byNodeAndName = new HashMap<>();
         for (Issue issue : names) {
-            Way osm = issue.osmWays().get(0);
+            Way osm = (Way) issue.osm().get(0);
             parent.put(osm, osm);
         }
         for (Issue issue : names) {
-            Way osm = issue.osmWays().get(0);
+            Way osm = (Way) issue.osm().get(0);
             String kind = issue.type() + "|" + RoadNames.normalize(issue.oaName()) + "|" + issue.osmName() + "|";
             for (Node node : osm.getNodes()) {
                 Way other = byNodeAndName.putIfAbsent(kind + node.getUniqueId(), osm);
@@ -341,7 +356,7 @@ public final class RoadMatcher {
 
         Map<Way, List<Issue>> groups = new LinkedHashMap<>();
         for (Issue issue : names) {
-            groups.computeIfAbsent(find(parent, issue.osmWays().get(0)), k -> new ArrayList<>()).add(issue);
+            groups.computeIfAbsent(find(parent, (Way) issue.osm().get(0)), k -> new ArrayList<>()).add(issue);
         }
 
         List<Issue> merged = new ArrayList<>();
@@ -349,8 +364,8 @@ public final class RoadMatcher {
             Issue head = members.get(0);
             merged.add(new Issue(
                 head.type(),
-                members.stream().flatMap(i -> i.oaWays().stream()).distinct().toList(),
-                members.stream().map(i -> i.osmWays().get(0)).toList(),
+                members.stream().flatMap(i -> i.oa().stream()).distinct().toList(),
+                members.stream().map(i -> i.osm().get(0)).toList(),
                 head.oaName(), members.stream().mapToDouble(Issue::length).sum(), 0, head.note()));
         }
         return merged;
@@ -380,18 +395,19 @@ public final class RoadMatcher {
         String route = RoadNames.routeNumber(oaName);
         if (route != null) {
             if (!osmNamed && osm.get("ref") == null) {
-                issues.add(new Issue(Issue.Type.NAME_MISSING, s.oaWays, List.of(osm), oaName, s.oaLength, 0, tr("route label")));
+                issues.add(new Issue(Issue.Type.NAME_MISSING, List.copyOf(s.oaWays), List.of(osm), oaName, s.oaLength, 0, tr("route label")));
             }
             return;
         }
+        String kind = isPath(osm) ? tr("OSM {0}", osm.get("highway")) : "";
         if (!osmNamed) {
-            issues.add(new Issue(Issue.Type.NAME_MISSING, s.oaWays, List.of(osm), oaName, s.oaLength, 0, ""));
+            issues.add(new Issue(Issue.Type.NAME_MISSING, List.copyOf(s.oaWays), List.of(osm), oaName, s.oaLength, 0, ""));
             return;
         }
         RoadNames.Comparison comparison = RoadNames.compare(oaName, osm);
         if (comparison != RoadNames.Comparison.SAME) {
-            issues.add(new Issue(Issue.Type.NAME_DIFFERENT, s.oaWays, List.of(osm), oaName, s.oaLength, 0,
-                comparison == RoadNames.Comparison.DIRECTION_ONLY ? tr("direction only") : ""));
+            issues.add(new Issue(Issue.Type.NAME_DIFFERENT, List.copyOf(s.oaWays), List.of(osm), oaName, s.oaLength, 0,
+                comparison == RoadNames.Comparison.DIRECTION_ONLY ? tr("direction only") : kind));
         }
     }
 
@@ -414,10 +430,13 @@ public final class RoadMatcher {
         } else if (osmDensity > oaDensity * 1.5) {
             notes.add(tr("OSM more detailed"));
         }
+        if (isPath(osm)) {
+            notes.add(tr("OSM {0}", osm.get("highway")));
+        }
         if ("no".equals(osm.get("tiger:reviewed"))) {
             notes.add(tr("unreviewed TIGER"));
         }
         String name = s.nameSpelling.values().stream().findFirst().orElse("");
-        issues.add(new Issue(Issue.Type.GEOMETRY, s.oaWays, List.of(osm), name, s.oaLength, mean, String.join(", ", notes)));
+        issues.add(new Issue(Issue.Type.GEOMETRY, List.copyOf(s.oaWays), List.of(osm), name, s.oaLength, mean, String.join(", ", notes)));
     }
 }

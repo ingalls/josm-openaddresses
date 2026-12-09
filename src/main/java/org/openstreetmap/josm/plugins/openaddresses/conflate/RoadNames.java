@@ -140,6 +140,13 @@ public final class RoadNames {
         return best;
     }
 
+    /**
+     * Whether two street names are the same after normalising case, abbreviations and spacing.
+     */
+    public static boolean same(String a, String b) {
+        return normalize(a).replace(" ", "").equals(normalize(b).replace(" ", ""));
+    }
+
     static boolean directionOnly(String a, String b) {
         Set<String> left = new HashSet<>(List.of(a.split(" ")));
         Set<String> right = new HashSet<>(List.of(b.split(" ")));

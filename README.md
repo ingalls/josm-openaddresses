@@ -50,30 +50,46 @@ easy to spot and strip before data reaches OSM. Untick the box to keep the raw p
 
 Values are not otherwise rewritten: street names keep the source's case and abbreviations.
 
-## Comparing roads with OSM
+## Comparing with OSM
 
-With an OpenAddresses roads layer and an OSM data layer loaded, run
-**Data → Compare OpenAddresses roads with OSM** (also on the roads layer's right-click menu).
-The **OpenAddresses roads** side panel lists what it found:
+With an OSM data layer and one or more OpenAddresses roads, addresses or buildings layers loaded,
+open the **OpenAddresses validation** side panel and press **Run validations**. The button is shown
+until a comparison has been run, and again once the compared layers are removed.
+**Data → Compare OpenAddresses data with OSM** does the same, and the entry on an OpenAddresses
+layer's right-click menu compares just that layer. Parcels are not compared.
 
 | Group | Meaning |
 |---|---|
-| Missing from OSM | Less than 20% of the OpenAddresses road has an OSM road alongside it |
-| Partly missing from OSM | 20–80% has an OSM road alongside it |
-| Name missing in OSM | The matching OSM road has no name |
-| Name differs | Names disagree after normalising case, abbreviations and punctuation |
-| Geometry differs | The two lines are more than 5 m apart on average |
+| Road missing from OSM | Less than 20% of the OpenAddresses road has an OSM road alongside it |
+| Road partly missing from OSM | 20–80% has an OSM road alongside it |
+| Road name missing in OSM | The matching OSM road has no name |
+| Road name differs | Names disagree after normalising case, abbreviations and punctuation |
+| Road geometry differs | The two lines are more than 5 m apart on average |
+| Addresses missing from OSM | No OSM object with the same house number and street nearby, grouped by street |
+| Address street differs | Same house number within 30 m, but `addr:street` disagrees, grouped by street |
+| Building missing from OSM | No OSM building overlaps the OpenAddresses footprint |
 
-Selecting an entry selects the ways in both layers and highlights the OpenAddresses geometry.
-Double-click (or **Zoom**) to zoom to it. **Copy to OSM** adds a missing road to the OSM layer as
-a new, unconnected way without its `oa:` tags; **Apply name** sets the OSM name after letting you
-edit the suggested spelling; **Dismiss** removes the entry. Edits go through undo/redo.
+Selecting an entry selects the objects in both layers and highlights the OpenAddresses geometry.
+Double-click (or **Zoom**) to zoom to it. **Copy to OSM** adds the missing roads, addresses or
+building to the OSM layer as new, unconnected objects without their `oa:` tags; **Apply name** sets
+the OSM road name or `addr:street` after letting you edit the suggested spelling; **Dismiss**
+removes the entry. Edits go through undo/redo. Only features inside the OSM layer's downloaded
+area are considered.
 
-How matching works: each OpenAddresses segment is sampled every 10 m and matched to the nearest
+How roads are matched: each OpenAddresses segment is sampled every 10 m and matched to the nearest
 drivable OSM highway within 15 m running within 30° of the same direction. A same-named OSM road
-up to 40 m away also counts, so displaced roads show up under geometry, not as missing. Only the
-parts inside the OSM layer's downloaded area are considered. Route labels such as `CORD 210` are
-compared with the OSM `ref`, and are not reported as name differences.
+up to 40 m away also counts, so displaced roads show up under geometry, not as missing. OSM
+footways, paths, cycleways, bridleways, pedestrian streets and steps are matched when no drivable
+road is within reach, so a road that OSM has as a trail gets its name compared and is not reported
+as missing; such entries are marked with the OSM class. Sidewalks and crossings are ignored. Route
+labels such as `CORD 210` are compared with the OSM `ref`, and are not reported as name differences.
+
+How addresses are matched: an OpenAddresses point is mapped when an OSM node, way or relation
+has the same `addr:housenumber` and the same street within 150 m, or the same house number within
+30 m when either side has no street. Addresses need **Convert attributes to OSM tags** on download.
+
+How buildings are matched: a footprint is mapped when its centre falls inside an OSM building, or
+an OSM building's centre falls inside it. Shape and size differences are not reported.
 
 Geometry entries say which side has more vertices and whether the OSM way is unreviewed TIGER
 data, but which line is correct needs checking against imagery.
@@ -114,7 +130,10 @@ After installing, enable `openaddresses` under Preferences → Plugins and resta
 | `Layer`, `Source` | Layer types and listed datasets |
 | `OpenAddressesLayer` | Upload-blocked layer that remembers its source |
 | `conflate/RoadMatcher` | Samples OpenAddresses roads against OSM highways and builds the issue list |
+| `conflate/AddressMatcher` | Matches address points to OSM `addr:*` objects by house number and street |
+| `conflate/BuildingMatcher` | Matches building footprints to OSM buildings by centre containment |
 | `conflate/RoadNames` | Name normalisation, route labels and OSM-style name suggestions |
 | `conflate/ConflationDialog` | Side panel listing the issues |
 | `conflate/Fixes` | Copy-to-OSM and apply-name commands |
-| `conflate/CompareRoadsAction` | Menu entry that runs the comparison |
+| `conflate/Issue`, `conflate/Result` | One finding, and the outcome of a comparison |
+| `conflate/CompareAction` | Runs the matchers for the loaded layers |
