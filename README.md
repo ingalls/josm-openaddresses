@@ -112,8 +112,15 @@ Downloaded job outputs are kept in the JOSM cache directory under `openaddresses
 | `-PjosmJar=` | downloaded `josm-tested.jar` | JOSM jar to compile against |
 | `-PjosmPluginDir=` | `~/.local/share/JOSM/plugins` | `installPlugin` destination |
 | `-PjavaToolchain=` | `25` | JDK used to build (bytecode targets Java 17) |
+| `-PbuildDate=` | unset | ISO timestamp written to the manifest as `Plugin-Date` |
 
 After installing, enable `openaddresses` under Preferences → Plugins and restart JOSM.
+
+## Release
+
+Set `version` in `build.gradle`, then push a tag with the same number (an optional `v` prefix is
+allowed). GitHub Actions builds the jar, stamps `Plugin-Date` and attaches `openaddresses.jar` to a
+new GitHub release.
 
 ## Layout
 
@@ -137,3 +144,7 @@ After installing, enable `openaddresses` under Preferences → Plugins and resta
 | `conflate/Fixes` | Copy-to-OSM and apply-name commands |
 | `conflate/Issue`, `conflate/Result` | One finding, and the outcome of a comparison |
 | `conflate/CompareAction` | Runs the matchers for the loaded layers |
+
+## License
+
+[GPL v3](LICENSE)

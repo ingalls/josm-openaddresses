@@ -3,7 +3,7 @@ plugins {
 }
 
 group = 'org.openstreetmap.josm.plugins'
-version = '0.1.0'
+version = '1.0.0'
 
 def josmJar = providers.gradleProperty('josmJar')
     .map { file(it) }
@@ -48,6 +48,7 @@ test {
 jar {
     archiveFileName = 'openaddresses.jar'
     manifest {
+        providers.gradleProperty('buildDate').orNull?.with { attributes('Plugin-Date': it) }
         attributes(
             'Plugin-Class': 'org.openstreetmap.josm.plugins.openaddresses.OpenAddressesPlugin',
             'Plugin-Description': 'Download OpenAddresses addresses, parcels, roads and buildings as reference layers',
@@ -55,6 +56,7 @@ jar {
             'Plugin-Mainversion': project.property('josmMinVersion'),
             'Plugin-Minimum-Java-Version': '17',
             'Plugin-Canloadatruntime': 'true',
+            'Plugin-Icon': 'images/openaddresses.svg',
             'Plugin-Link': 'https://batch.openaddresses.io',
             'Author': 'ingalls'
         )

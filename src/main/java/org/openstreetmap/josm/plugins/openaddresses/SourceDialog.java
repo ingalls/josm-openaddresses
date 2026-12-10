@@ -2,10 +2,12 @@ package org.openstreetmap.josm.plugins.openaddresses;
 
 import static org.openstreetmap.josm.tools.I18n.tr;
 
-import java.awt.Component;
+import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Dimension;
-import java.awt.FlowLayout;
+import java.awt.Font;
 import java.awt.GridBagLayout;
+import java.awt.event.ActionEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
@@ -14,21 +16,25 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-import javax.swing.DefaultListCellRenderer;
+import javax.swing.AbstractAction;
+import javax.swing.BorderFactory;
+import javax.swing.Box;
 import javax.swing.DefaultListModel;
 import javax.swing.JCheckBox;
 import javax.swing.JLabel;
-import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
-import javax.swing.JToggleButton;
-import javax.swing.ListSelectionModel;
+import javax.swing.KeyStroke;
+import javax.swing.event.AncestorEvent;
+import javax.swing.event.AncestorListener;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 
 import org.openstreetmap.josm.gui.ExtendedDialog;
 import org.openstreetmap.josm.gui.MainApplication;
-import org.openstreetmap.josm.gui.widgets.JosmTextField;
+import org.openstreetmap.josm.plugins.openaddresses.SourceWidgets.Chip;
+import org.openstreetmap.josm.plugins.openaddresses.SourceWidgets.SearchField;
+import org.openstreetmap.josm.plugins.openaddresses.SourceWidgets.SourceList;
 import org.openstreetmap.josm.spi.preferences.Config;
 import org.openstreetmap.josm.tools.GBC;
 
@@ -43,13 +49,13 @@ final class SourceDialog {
     }
 
     private final List<Source> sources;
-    private final Map<Layer, JToggleButton> toggles = new EnumMap<>(Layer.class);
-    private final JosmTextField search = new JosmTextField(20);
+    private final Map<Layer, Chip> toggles = new EnumMap<>(Layer.class);
+    private final SearchField search = new SearchField(tr("Search sources, e.g. us/co/denver"));
     private final DefaultListModel<Source> model = new DefaultListModel<>();
-    private final JList<Source> list = new JList<>(model);
+    private final SourceList list = new SourceList(model);
     private final JLabel count = new JLabel();
     private final JCheckBox convert = new JCheckBox(tr("Convert attributes to OSM tags"));
-    private final JPanel filters = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+    private final Box filters = Box.createHorizontalBox();
 
     private SourceDialog(List<Source> sources) {
         this.sources = sources;
@@ -103,17 +109,34 @@ final class SourceDialog {
 
         for (Layer layer : Layer.values()) {
             long total = sources.stream().filter(s -> s.layer() == layer).count();
-            JToggleButton toggle = new JToggleButton(tr(layer.label()) + " (" + total + ")");
+            Chip toggle = new Chip(tr(layer.label()), total, SourceWidgets.color(layer));
             toggle.setSelected(total > 0 && (enabled == null || enabled.contains(layer.id())));
             toggle.setEnabled(total > 0);
-            toggle.setFocusPainted(false);
             toggle.addActionListener(e -> refresh());
             toggles.put(layer, toggle);
+            if (filters.getComponentCount() > 0) {
+                filters.add(Box.createHorizontalStrut(6));
+            }
             filters.add(toggle);
         }
 
-        search.setHint(tr("Filter by source name"));
-        search.getDocument().addDocumentListener(new DocumentListener() {
+        bind("UP", -1);
+        bind("DOWN", 1);
+        search.field.addAncestorListener(new AncestorListener() {
+            @Override
+            public void ancestorAdded(AncestorEvent e) {
+                search.field.requestFocusInWindow();
+            }
+
+            @Override
+            public void ancestorRemoved(AncestorEvent e) {
+            }
+
+            @Override
+            public void ancestorMoved(AncestorEvent e) {
+            }
+        });
+        search.field.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
                 refresh();
@@ -130,15 +153,28 @@ final class SourceDialog {
             }
         });
 
-        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        list.setCellRenderer(new SourceRenderer());
-
         JCheckBox clip = new JCheckBox(tr("Only load data in the current view"), inView);
         clip.setEnabled(inView);
         convert.setSelected(Config.getPref().getBoolean(PREF_CONVERT, true));
 
         refresh();
         return clip;
+    }
+
+    private void bind(String key, int step) {
+        String name = "openaddresses-select-" + key;
+        search.field.getInputMap().put(KeyStroke.getKeyStroke(key), name);
+        search.field.getActionMap().put(name, new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                if (model.isEmpty()) {
+                    return;
+                }
+                int index = Math.max(0, Math.min(model.size() - 1, list.getSelectedIndex() + step));
+                list.setSelectedIndex(index);
+                list.ensureIndexIsVisible(index);
+            }
+        });
     }
 
     private static final class PickerDialog extends ExtendedDialog {
@@ -153,60 +189,63 @@ final class SourceDialog {
 
     private JPanel panel(boolean inView, JCheckBox clip) {
         JPanel panel = new JPanel(new GridBagLayout());
-        panel.add(new JLabel(inView
-            ? tr("OpenAddresses data covering the current view")
-            : tr("All OpenAddresses data")), GBC.eol().insets(0, 0, 0, 8));
-        panel.add(filters, GBC.eol().fill(GBC.HORIZONTAL).insets(-4, 0, 0, 6));
-        panel.add(search, GBC.eol().fill(GBC.HORIZONTAL).insets(0, 0, 0, 6));
+        Color muted = SourceWidgets.mix(panel.getForeground(), panel.getBackground(), 0.4);
+
+        JLabel title = new JLabel(inView
+            ? tr("Sources covering the current view")
+            : tr("All OpenAddresses sources"));
+        title.setFont(title.getFont().deriveFont(Font.BOLD, title.getFont().getSize2D() + 3f));
+        JLabel hint = new JLabel(tr("Pick a dataset to load as a reference layer"));
+        hint.setFont(hint.getFont().deriveFont(Font.PLAIN));
+        hint.setForeground(muted);
+        count.setFont(count.getFont().deriveFont(Font.PLAIN));
+        count.setForeground(muted);
+
+        JPanel bar = new JPanel(new BorderLayout());
+        bar.add(filters, BorderLayout.WEST);
+        bar.add(count, BorderLayout.EAST);
+
         JScrollPane scroll = new JScrollPane(list);
-        scroll.setPreferredSize(new Dimension(560, 280));
+        scroll.setPreferredSize(new Dimension(600, 340));
+        scroll.setBorder(BorderFactory.createLineBorder(
+            SourceWidgets.mix(list.getForeground(), list.getBackground(), 0.8)));
+        scroll.getVerticalScrollBar().setUnitIncrement(list.getFixedCellHeight() / 2);
+
+        for (JCheckBox box : List.of(clip, convert)) {
+            box.setFont(box.getFont().deriveFont(Font.PLAIN));
+            box.setFocusPainted(false);
+        }
+
+        panel.add(title, GBC.eol());
+        panel.add(hint, GBC.eol().insets(0, 2, 0, 12));
+        panel.add(search, GBC.eol().fill(GBC.HORIZONTAL).insets(0, 0, 0, 10));
+        panel.add(bar, GBC.eol().fill(GBC.HORIZONTAL).insets(0, 0, 0, 8));
         panel.add(scroll, GBC.eol().fill());
-        panel.add(clip, GBC.std().insets(0, 8, 0, 0));
-        panel.add(count, GBC.eol().anchor(GBC.EAST).insets(0, 8, 0, 0));
+        panel.add(clip, GBC.eol().insets(0, 10, 0, 0));
         panel.add(convert, GBC.eol());
         return panel;
     }
 
     private void refresh() {
         Source selected = list.getSelectedValue();
-        String text = search.getText().trim().toLowerCase(Locale.ROOT);
+        String text = search.field.getText().trim().toLowerCase(Locale.ROOT);
 
-        model.clear();
+        List<Source> matches = new ArrayList<>();
         for (Source source : sources) {
             if (toggles.get(source.layer()).isSelected()
                     && (text.isEmpty() || source.source().toLowerCase(Locale.ROOT).contains(text))) {
-                model.addElement(source);
+                matches.add(source);
             }
         }
 
-        if (selected != null && model.contains(selected)) {
+        model.clear();
+        model.addAll(matches);
+
+        if (selected != null && matches.contains(selected)) {
             list.setSelectedValue(selected, true);
         } else if (!model.isEmpty()) {
             list.setSelectedIndex(0);
         }
         count.setText(tr("{0} of {1}", model.size(), sources.size()));
-    }
-
-    static String html(Source source) {
-        return "<html><b>" + escape(source.source()) + "</b> &nbsp;"
-            + escape(tr(source.layer().label())) + " &middot; "
-            + escape(source.name()) + " &middot; "
-            + escape(source.updatedDate()) + " &middot; "
-            + escape(source.sizeText()) + "</html>";
-    }
-
-    private static String escape(String text) {
-        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
-    }
-
-    private static final class SourceRenderer extends DefaultListCellRenderer {
-        @Override
-        public Component getListCellRendererComponent(JList<?> list, Object value, int index,
-                boolean selected, boolean focused) {
-            JLabel label = (JLabel) super.getListCellRendererComponent(list, value, index, selected, focused);
-            label.setText(html((Source) value));
-            label.setBorder(javax.swing.BorderFactory.createEmptyBorder(3, 6, 3, 6));
-            return label;
-        }
     }
 }
