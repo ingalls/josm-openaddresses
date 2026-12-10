@@ -20,6 +20,7 @@ import org.openstreetmap.josm.data.Bounds;
 import org.openstreetmap.josm.data.DataSource;
 import org.openstreetmap.josm.data.coor.LatLon;
 import org.openstreetmap.josm.data.osm.DataSet;
+import org.openstreetmap.josm.data.osm.DownloadPolicy;
 import org.openstreetmap.josm.data.osm.Node;
 import org.openstreetmap.josm.data.osm.OsmPrimitive;
 import org.openstreetmap.josm.data.osm.Relation;
@@ -53,6 +54,7 @@ public final class FeatureReader {
         this.filter = filter;
         this.mapper = mapper;
         ds.setUploadPolicy(UploadPolicy.BLOCKED);
+        ds.setDownloadPolicy(DownloadPolicy.BLOCKED);
     }
 
     /**

@@ -18,7 +18,7 @@ public class DownloadAction extends JosmAction {
     public DownloadAction() {
         super(
             tr("Download OpenAddresses data..."),
-            "download",
+            "openaddresses_download",
             tr("Load OpenAddresses addresses, parcels, roads or buildings as a reference layer"),
             null,
             true,
